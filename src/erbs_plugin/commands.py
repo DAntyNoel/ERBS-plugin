@@ -27,8 +27,8 @@ MODES = {"排位": "RANK", "普通": "NORMAL", "钴协议": "COBALT", "全部": 
 TIERS = {
     "灭钻": "diamond_plus",
     "钻石": "diamond_plus",
-    "无暇": "mithril_plus",
     "无瑕": "mithril_plus",
+    "无暇": "mithril_plus",
     "星陨": "meteorite_plus",
     "修罗": "platinum_plus",
     "金魄": "gold",

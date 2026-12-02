@@ -30,8 +30,47 @@ async def test_every_card_layout_renders_native_png_offline(tmp_path, monkeypatc
             png = await renderer.render(preview.payload)
             image = skia.Image.MakeFromEncoded(png)
             assert png.startswith(b"\x89PNG\r\n\x1a\n"), preview.operation
-            assert image.width() == (1000 if preview.payload.kind == "character" else 1290)
+            width = 1000 if preview.payload.kind == "character" else 1290
+            if preview.operation == "character-stats":
+                width = 1250
+            assert image.width() == width
             assert 250 < image.height() < 32760, preview.operation
+
+
+@pytest.mark.asyncio
+async def test_character_stats_keeps_full_ranking_in_compact_grid(tmp_path, monkeypatch):
+    preview = next(card for card in CARD_PREVIEWS if card.operation == "character-stats")
+    section = preview.payload.sections[0]
+    item = {**section["items"][0], "rank": 999}
+    last = {**item, "tier": None, "winRate": None, "avgDamage": None}
+    payload = replace(
+        preview.payload,
+        sections=({**section, "items": [item] * 116 + [last]},),
+        footer={"tier": "mithril_plus", "mode": "RANK"},
+    )
+    async with SkiaCardRenderer(
+        ERBSConfig(asset_directory=tmp_path, download_render_assets=False)
+    ) as renderer:
+        labels = []
+        draw_label = renderer._label
+
+        def capture_label(canvas, value, x, y, **kwargs):
+            labels.append(value)
+            draw_label(canvas, value, x, y, **kwargs)
+
+        monkeypatch.setattr(renderer, "_label", capture_label)
+        image = skia.Image.MakeFromEncoded(await renderer.render(payload))
+
+    assert image.width() == 1250
+    assert image.height() < 2000
+    assert [label for label in labels if str(label).startswith("#")] == [
+        f"#{i}" for i in range(1, 118)
+    ]
+    assert "角色数据 · 无瑕" in labels
+    assert "胜率 15.20%" in labels
+    assert "均伤 18,688" in labels
+    assert "胜率 —" in labels
+    assert "均伤 —" in labels
 
 
 @pytest.mark.asyncio

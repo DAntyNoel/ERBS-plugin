@@ -377,11 +377,18 @@ class SkiaCardRenderer:
 
     def _render(self, payload: CardPayload) -> bytes:
         self._initialize()
-        from .dak import render_character, render_player
+        from .dak import render_character, render_character_stats, render_player
         from .summary import render_summary
 
         if payload.kind == "summary":
             return render_summary(self, payload)
+
+        if (
+            payload.kind == "global"
+            and len(payload.sections) == 1
+            and payload.sections[0].get("type") == "character-stats"
+        ):
+            return render_character_stats(self, payload, payload.sections[0])
 
         if payload.kind == "player" and payload.sections and payload.sections[0].get("profile"):
             return render_player(self, payload)

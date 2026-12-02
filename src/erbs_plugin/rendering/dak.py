@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from ..commands import TIERS
 from ..exceptions import RenderFailed
 
 PAGE = 0xFFF4F4F4
@@ -24,6 +25,13 @@ GREEN = 0xFF27A78F
 BLUE = 0xFF3287C4
 RED = 0xFFE36E73
 GOLD = 0xFFD99A00
+_CHARACTER_STAT_TIER_COLORS = {
+    "S": 0xFF714BB8,
+    "A": 0xFF986600,
+    "B": 0xFF376883,
+    "C": 0xFF8A5842,
+    "D": 0xFF626B7B,
+}
 _EXPERIMENT_ICONS = {
     "Material": (0xFFCB5EFF, ((8, 1), (15, 8), (8, 15), (1, 8))),
     "Energy": (0xFFFFB93B, ((10, 0), (2, 9), (7, 9), (5, 16), (14, 6), (9, 6))),
@@ -417,6 +425,95 @@ def _player_match(d, row, x, y, w):
         row_x = x + w - 149 + (3 - len(equipment_row)) * 47 / 2
         for i, item in enumerate(equipment_row):
             d.item(item, row_x + i * 47, y + 17 + start // 3 * 32)
+
+
+def render_character_stats(renderer, payload, section: Mapping) -> bytes:
+    items = renderer._items(section)
+    width, columns, gap = 1250, 10, 8
+    card_width, card_height = 114, 140
+    content_width = columns * card_width + (columns - 1) * gap
+    margin = (width - content_width) // 2
+    header_height, header_gap = 58, 12
+    grid_y = margin + header_height + header_gap
+    rows = math.ceil(len(items) / columns)
+    grid_height = rows * card_height + (rows - 1) * gap if rows else 64
+    footer_y = grid_y + grid_height + 14
+    caption_color, border_color = 0xFF4F5C72, 0xFFDFE4EE
+    footer_lines = [
+        line
+        for line in renderer._footer_lines(payload, content_width)
+        if line != "no-character-statistics"
+    ]
+    d = Drawing(renderer, width, footer_y + 22 * len(footer_lines) + 14)
+    d.c.clear(0xFFF2F4F9)
+    d.rect(margin, margin, content_width, header_height, border_color, 12)
+    d.rect(margin + 1, margin + 1, content_width - 2, header_height - 2, WHITE, 11)
+
+    tier = payload.footer.get("tier")
+    filter_name = (
+        "钴协议"
+        if payload.footer.get("mode") == "COBALT"
+        else next((name for name, key in TIERS.items() if key == tier), tier)
+    )
+    title = f"{payload.title} · {filter_name}" if filter_name else payload.title
+    d.text(title, margin + 16, margin + 38, 25, bold=True, width=content_width - 230)
+    count = f"{len(items)} 个角色 / 武器组合"
+    count_x = width - margin - 16 - renderer._measure(count, 15)
+    d.text(count, count_x, margin + 35, 15, caption_color)
+
+    if not items:
+        d.rect(margin, grid_y, content_width, grid_height, WHITE, 12)
+        d.center("当前筛选条件暂无角色数据", margin, grid_y + 39, content_width, 18)
+    for i, item in enumerate(items):
+        row, column = divmod(i, columns)
+        x = margin + column * (card_width + gap)
+        y = grid_y + row * (card_height + gap)
+        d.rect(x, y, card_width, card_height, border_color, 12)
+        d.rect(x + 1, y + 1, card_width - 2, card_height - 2, WHITE, 11)
+        _draw_character_stat(d, item, i + 1, x, y, card_width, caption_color)
+
+    d.line(margin, footer_y, content_width)
+    for i, line in enumerate(footer_lines):
+        d.text(line, margin, footer_y + 20 + i * 22, 14, caption_color, width=content_width)
+    return d.finish()
+
+
+def _draw_character_stat(d, item, position, x, y, width, caption_color):
+    portrait_size = 70
+    portrait_x = x + (width - portrait_size) / 2
+    d.rect(portrait_x, y + 8, portrait_size, portrait_size, 0xFFD4DBE8, portrait_size / 2)
+    d.image(
+        item.get("imageUrl"), portrait_x + 1, y + 9, portrait_size - 2, portrait_size - 2,
+        circle=True, cover=True, bg=0xFFE9EDF5,
+    )
+
+    tier = item.get("tier")
+    if tier:
+        color = _CHARACTER_STAT_TIER_COLORS.get(tier, DARK)
+        d.rect(x + 9, y + 8, 25, 23, WHITE, 7)
+        d.rect(x + 10, y + 9, 23, 21, color, 6)
+        d.center(tier, x + 10, y + 25, 23, 15, WHITE, True)
+
+    badge_x = x + width - 43
+    d.rect(badge_x, y + 8, 35, 21, WHITE, 10)
+    d.rect(badge_x + 1, y + 9, 33, 19, DARK, 9)
+    d.center(f"#{position}", badge_x, y + 23, 35, 12, WHITE, True)
+
+    if weapon_image := item.get("weaponImageUrl"):
+        weapon_x = portrait_x + portrait_size - 27
+        d.rect(weapon_x, y + 51, 29, 29, WHITE, 15)
+        d.rect(weapon_x + 1, y + 52, 27, 27, DARK, 14)
+        d.image(weapon_image, weapon_x + 4, y + 55, 21, 21, bg=DARK)
+    elif weapon := item.get("weapon"):
+        d.rect(x + 16, y + 58, width - 32, 20, DARK, 8)
+        d.center(weapon, x + 19, y + 72, width - 38, 12, WHITE)
+
+    name = item.get("name") or item.get("characterId")
+    win_rate = num(item.get("winRate"), 2, "%")
+    damage = num(item.get("avgDamage"), 0)
+    d.center(name, x + 4, y + 96, width - 8, 15, INK, True)
+    d.center(f"胜率 {win_rate}", x + 4, y + 115, width - 8, 15, INK, True)
+    d.center(f"均伤 {damage}", x + 4, y + 133, width - 8, 15, caption_color)
 
 
 def render_character(renderer, payload) -> bytes:
